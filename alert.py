@@ -25,14 +25,34 @@ def wanted(title, inc, exc):
     return hit(title, inc) and not hit(title, exc)
 
 
+# 공모전 참가 대상: 링커리어 대상 태그 중 하나는 있어야 하고(청소년 전용 등 제외), 본문에 지역·학교 한정 문구가 없어야 함
+OK_TARGETS = {"대학생", "직장인/일반인", "대상 제한 없음"}
+LIMITED = ["공유대학", "참여대학", "소재 대학", "도내 대학", "재학생에 한", "재학생만"]
+
+
+def apollo(path):
+    req = urllib.request.Request(f"https://linkareer.com{path}", headers={"User-Agent": UA})
+    html = urllib.request.urlopen(req, timeout=30).read().decode("utf-8")
+    data = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, re.S).group(1)
+    return json.loads(data)["props"]["pageProps"]["__APOLLO_STATE__"]
+
+
+def open_to_me(x):
+    """공모전 상세 페이지의 참가 대상·본문으로 지원 가능 여부 판단."""
+    aid = x["id"][2:]
+    st = apollo(f"/activity/{aid}")
+    a = st[f"Activity:{aid}"]
+    targets = {st[t["__ref"]].get("name") for t in a.get("targets") or []}
+    text = st[a["detailText"]["__ref"]]["text"] if a.get("detailText") else ""
+    time.sleep(1)
+    return (not targets or targets & OK_TARGETS) and not any(w in text for w in LIMITED)
+
+
 def linkareer(kind):
     """kind: contest | recruit(인턴+신입). 최신순 PAGES페이지."""
     out = []
     for p in range(1, PAGES[kind] + 1):
-        req = urllib.request.Request(f"https://linkareer.com/list/{kind}?page={p}", headers={"User-Agent": UA})
-        html = urllib.request.urlopen(req, timeout=30).read().decode("utf-8")
-        data = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, re.S).group(1)
-        state = json.loads(data)["props"]["pageProps"]["__APOLLO_STATE__"]
+        state = apollo(f"/list/{kind}?page={p}")
         for k, a in state.items():
             if k.startswith("Activity:") and a.get("title"):
                 out.append({"id": f"lk{a['id']}", "title": a["title"], "org": a.get("organizationName") or "",
@@ -61,12 +81,14 @@ def main():
     seen = set(json.loads(SEEN.read_text())) if SEEN.exists() else set()
     first_run = not seen
     now_ms = time.time() * 1000
-    sections = [("🏆 공모전", linkareer("contest"), CONTEST_IN, CONTEST_OUT),
-                ("💼 인턴·채용", linkareer("recruit"), JOB_IN, JOB_OUT)]
+    sections = [("🏆 공모전", linkareer("contest"), CONTEST_IN, CONTEST_OUT, open_to_me),
+                ("💼 인턴·채용", linkareer("recruit"), JOB_IN, JOB_OUT, None)]
     msgs = []
-    for name, items, inc, exc in sections:
+    for name, items, inc, exc, check in sections:
         new = [x for x in items if x["id"] not in seen and wanted(x["title"], inc, exc)
                and not (x["close"] and x["close"] < now_ms + 3 * 86400_000)]  # 3일 내 마감 제외
+        if check:
+            new = [x for x in new if check(x)]  # 제목 필터 통과분만 상세 페이지 확인
         seen.update(x["id"] for x in items)
         if new:
             msgs.append(f"<b>{name} {len(new)}건</b>\n" + "\n".join(fmt(x) for x in new))
