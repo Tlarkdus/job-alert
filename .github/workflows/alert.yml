@@ -1,7 +1,7 @@
 name: job-alert
 on:
   schedule:
-    - cron: "0 0 * * *"   # 매일 09:00 KST
+    - cron: "7 22 * * *"   # 매일 07:07 KST (정각은 Actions 대기열이 몰려 지연됨)
   workflow_dispatch:
 permissions:
   contents: write
