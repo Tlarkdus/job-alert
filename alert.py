@@ -1,0 +1,96 @@
+"""공모전·인턴·채용 공고 → 텔레그램 알림. 하루 1회 GitHub Actions에서 실행."""
+import json, os, re, sys, time, urllib.parse, urllib.request
+from pathlib import Path
+
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36"
+SEEN = Path(__file__).with_name("seen.json")
+PAGES = {"contest": 3, "recruit": 5}  # 페이지당 20건. 하루 신규가 이보다 많으면 늘릴 것
+
+CONTEST_IN = ["데이터", "분석", "빅데이터", "AI", "인공지능", "머신러닝", "딥러닝", "LLM", "에이전트", "알고리즘", "해커톤"]
+CONTEST_OUT = ["영상", "숏폼", "UCC", "사진", "디자인", "포스터", "웹툰", "수기", "문학", "슬로건", "음악", "콩쿠르", "콩쿨", "필름", "광고", "캐릭터", "작곡", "창작", "등단", "게임잼"]
+
+JOB_IN = ["데이터", "분석", "사이언티스트", "머신러닝", "딥러닝", "모델링", "컴퓨터비전", "비전", "NLP", "AI Research",
+          "리서치 인턴", "연구소", "학생연구원", "연수생", "인턴연구원", "위촉연구원", "ML"]
+JOB_OUT = ["백엔드", "프론트", "풀스택", "서버", "앱 개발", "웹 개발", "DevOps", "MLOps", "인프라", "서빙", "플랫폼 개발",
+           "서비스 기획", "서비스기획", "PM", "PO", "영업", "세일즈", "마케팅", "디자이너", "경력직"]
+
+
+def hit(title, words):
+    t = title.lower()
+    return any(re.search(r"(?<![a-z])" + re.escape(w.lower()) + r"(?![a-z])", t) if w.isascii() else w.lower() in t
+               for w in words)
+
+
+def wanted(title, inc, exc):
+    return hit(title, inc) and not hit(title, exc)
+
+
+def linkareer(kind):
+    """kind: contest | recruit(인턴+신입). 최신순 PAGES페이지."""
+    out = []
+    for p in range(1, PAGES[kind] + 1):
+        req = urllib.request.Request(f"https://linkareer.com/list/{kind}?page={p}", headers={"User-Agent": UA})
+        html = urllib.request.urlopen(req, timeout=30).read().decode("utf-8")
+        data = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, re.S).group(1)
+        state = json.loads(data)["props"]["pageProps"]["__APOLLO_STATE__"]
+        for k, a in state.items():
+            if k.startswith("Activity:") and a.get("title"):
+                out.append({"id": f"lk{a['id']}", "title": a["title"], "org": a.get("organizationName") or "",
+                            "close": a.get("recruitCloseAt"), "url": f"https://linkareer.com/activity/{a['id']}"})
+        time.sleep(1)
+    return out
+
+
+def fmt(x):
+    close = time.strftime("%m/%d", time.localtime(x["close"] / 1000)) if x["close"] else "상시"
+    return f"• <a href=\"{x['url']}\">{esc(x['title'])}</a>\n  {esc(x['org'])} · 마감 {close}"
+
+
+def esc(s):
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def send(text):
+    token, chat = os.environ["TELEGRAM_TOKEN"], os.environ["TELEGRAM_CHAT_ID"]
+    body = urllib.parse.urlencode({"chat_id": chat, "text": text, "parse_mode": "HTML",
+                                   "disable_web_page_preview": "true"}).encode()
+    urllib.request.urlopen(f"https://api.telegram.org/bot{token}/sendMessage", body, timeout=30)
+
+
+def main():
+    seen = set(json.loads(SEEN.read_text())) if SEEN.exists() else set()
+    first_run = not seen
+    now_ms = time.time() * 1000
+    sections = [("🏆 공모전", linkareer("contest"), CONTEST_IN, CONTEST_OUT),
+                ("💼 인턴·채용", linkareer("recruit"), JOB_IN, JOB_OUT)]
+    msgs = []
+    for name, items, inc, exc in sections:
+        new = [x for x in items if x["id"] not in seen and wanted(x["title"], inc, exc)
+               and not (x["close"] and x["close"] < now_ms + 3 * 86400_000)]  # 3일 내 마감 제외
+        seen.update(x["id"] for x in items)
+        if new:
+            msgs.append(f"<b>{name} {len(new)}건</b>\n" + "\n".join(fmt(x) for x in new))
+    if "--dry" not in sys.argv:
+        SEEN.write_text(json.dumps(sorted(seen)))
+    text = "\n\n".join(msgs)
+    if "--dry" in sys.argv:
+        print(text or "(새 공고 없음)")
+    elif text:
+        for i in range(0, len(text), 3800):  # 텔레그램 4096자 제한
+            send(text[i:i + 3800])
+    elif first_run:
+        send("공고 알리미 연결 완료. 조건에 맞는 새 공고가 생기면 알려줄게요.")
+
+
+def _check():
+    assert wanted("2027 AI 아이디어 경진대회", CONTEST_IN, CONTEST_OUT)
+    assert not wanted("무신사 대학생 AI 브랜드 필름 공모전", CONTEST_IN, CONTEST_OUT)
+    assert not wanted("PAID 체험단 모집", CONTEST_IN, CONTEST_OUT)          # 'AI' in 'PAID'는 무시
+    assert wanted("[네이버] AI Research 인턴", JOB_IN, JOB_OUT)
+    assert not wanted("백엔드 개발 인턴 (데이터 플랫폼)", JOB_IN, JOB_OUT)
+    assert not wanted("HTML 퍼블리셔", JOB_IN, JOB_OUT)                     # 'ML' in 'HTML'은 무시
+
+
+if __name__ == "__main__":
+    _check()
+    main()
