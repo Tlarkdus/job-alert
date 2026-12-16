@@ -1,8 +1,9 @@
 name: job-alert
 on:
   schedule:
-    - cron: "7 22 * * *"   # 매일 07:07 KST (정각은 Actions 대기열이 몰려 지연됨)
-    - cron: "37 23 * * *"  # 08:37 KST 예비 실행: 스케줄이 누락돼도 seen.json 덕에 중복 알림 없음
+    - cron: "7 20 * * *"   # 05:07 KST (정각은 Actions 대기열이 몰려 지연됨)
+    - cron: "7 21 * * *"   # 06:07 KST 예비: 누락돼도 seen.json 덕에 중복 알림 없음
+    - cron: "7 22 * * *"   # 07:07 KST 예비 2
   workflow_dispatch:
 permissions:
   contents: write
