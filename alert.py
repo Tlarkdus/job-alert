@@ -33,7 +33,15 @@ LIMITED = ["공유대학", "참여대학", "소재 대학", "도내 대학", "�
 
 def apollo(path):
     req = urllib.request.Request(f"https://linkareer.com{path}", headers={"User-Agent": UA})
-    html = urllib.request.urlopen(req, timeout=30).read().decode("utf-8")
+    for wait in (60, 180, None):  # Actions 러너 IP가 가끔 403 받음(12/21) → 기다렸다 재시도
+        try:
+            html = urllib.request.urlopen(req, timeout=30).read().decode("utf-8")
+            break
+        except urllib.error.HTTPError as e:
+            if e.code not in (403, 429, 503) or wait is None:
+                raise
+            print(f"{e.code} {path}, {wait}s 후 재시도")
+            time.sleep(wait)
     data = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, re.S).group(1)
     return json.loads(data)["props"]["pageProps"]["__APOLLO_STATE__"]
 
