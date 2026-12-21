@@ -1,9 +1,10 @@
-"""공모전·인턴·채용 공고 → 텔레그램 알림. 하루 1회 GitHub Actions에서 실행."""
-import json, os, re, sys, time, urllib.parse, urllib.request
+"""공모전·인턴·채용 공고 → 텔레그램 알림. GitHub Actions에서 아침(05:07+예비)·저녁(18:07) 실행."""
+import calendar, json, os, re, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36"
 SEEN = Path(__file__).with_name("seen.json")
+PING = Path(__file__).with_name("ping.txt")  # 마지막으로 알림 보낸 슬롯
 PAGES = {"contest": 3, "recruit": 5}  # 페이지당 20건. 하루 신규가 이보다 많으면 늘릴 것
 
 CONTEST_IN = ["데이터", "분석", "빅데이터", "AI", "인공지능", "머신러닝", "딥러닝", "LLM", "에이전트", "알고리즘", "해커톤"]
@@ -84,8 +85,9 @@ def main():
     now_ms = time.time() * 1000
     sections = [("🏆 공모전", linkareer("contest"), CONTEST_IN, CONTEST_OUT, open_to_me),
                 ("💼 인턴·채용", linkareer("recruit"), JOB_IN, JOB_OUT, None)]
-    msgs = []
+    msgs, n_new = [], 0
     for name, items, inc, exc, check in sections:
+        n_new += sum(x["id"] not in seen for x in items)
         new = [x for x in items if x["id"] not in seen and wanted(x["title"], inc, exc)
                and not (x["close"] and x["close"] < now_ms + 3 * 86400_000)]  # 3일 내 마감 제외
         if check:
@@ -96,13 +98,26 @@ def main():
     if "--dry" not in sys.argv:
         SEEN.write_text(json.dumps(sorted(seen)))
     text = "\n\n".join(msgs)
+    # 아침(예비 포함 3회)·저녁 슬롯마다 최소 1통 → 조용한 날과 고장 난 날 구분
+    slot = slot_of(time.time())
+    pinged = PING.exists() and PING.read_text().strip() == slot
     if "--dry" in sys.argv:
-        print(text or "(새 공고 없음)")
-    elif text:
+        print(text or f"(새 공고 없음, 새로 확인 {n_new}건)")
+        return
+    if text:
         for i in range(0, len(text), 3800):  # 텔레그램 4096자 제한
             send(text[i:i + 3800])
     elif first_run:
         send("공고 알리미 연결 완료. 조건에 맞는 새 공고가 생기면 알려줄게요.")
+    elif not pinged:
+        send(f"🔕 새 공고 없음 (새로 확인 {n_new}건, 조건 통과 0건)")
+    PING.write_text(slot)
+
+
+def slot_of(ts):
+    """KST 기준 '날짜 am/pm'. 아침 실행이 지연돼도 15시 전이면 am."""
+    kst = time.gmtime(ts + 9 * 3600)
+    return time.strftime("%Y-%m-%d ", kst) + ("am" if kst.tm_hour < 15 else "pm")
 
 
 def _check():
@@ -112,6 +127,10 @@ def _check():
     assert wanted("[네이버] AI Research 인턴", JOB_IN, JOB_OUT)
     assert not wanted("백엔드 개발 인턴 (데이터 플랫폼)", JOB_IN, JOB_OUT)
     assert not wanted("HTML 퍼블리셔", JOB_IN, JOB_OUT)                     # 'ML' in 'HTML'은 무시
+    utc = lambda *t: calendar.timegm((2025, 12, *t, 0, 0))
+    assert slot_of(utc(22, 1)) == "2025-12-22 am"    # KST 10시(지연된 아침 실행)
+    assert slot_of(utc(22, 9)) == "2025-12-22 pm"    # KST 18시
+    assert slot_of(utc(21, 16)) == "2025-12-22 am"   # KST 자정 넘김
 
 
 if __name__ == "__main__":

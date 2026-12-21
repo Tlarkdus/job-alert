@@ -4,6 +4,7 @@ on:
     - cron: "7 20 * * *"   # 05:07 KST (정각은 Actions 대기열이 몰려 지연됨)
     - cron: "7 21 * * *"   # 06:07 KST 예비: 누락돼도 seen.json 덕에 중복 알림 없음
     - cron: "7 22 * * *"   # 07:07 KST 예비 2
+    - cron: "7 9 * * *"    # 18:07 KST 저녁: 낮에 올라온 공고 당일 수신
   workflow_dispatch:
 permissions:
   contents: write
@@ -21,5 +22,5 @@ jobs:
       - run: |
           git config user.name github-actions
           git config user.email github-actions@users.noreply.github.com
-          git add seen.json
+          git add seen.json ping.txt
           git diff --cached --quiet || git commit -m "update seen" && git push
