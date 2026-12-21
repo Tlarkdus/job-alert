@@ -58,6 +58,7 @@ def linkareer(kind):
                 out.append({"id": f"lk{a['id']}", "title": a["title"], "org": a.get("organizationName") or "",
                             "close": a.get("recruitCloseAt"), "url": f"https://linkareer.com/activity/{a['id']}"})
         time.sleep(1)
+    print(kind, len(out), max((int(x["id"][2:]) for x in out), default=None))  # 수집이 멈췄는지 Actions 로그로 확인
     return out
 
 
